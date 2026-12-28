@@ -26,7 +26,7 @@ func TestTikTokPreview(t *testing.T) {
 	if !strings.Contains(raw, `"visibility":"draft"`) || !strings.Contains(raw, `"sha256":`) {
 		t.Fatal(raw)
 	}
-	for _, flags := range [][]string{{"--visibility", "public"}, {"--title", "x"}, {"--description", "text"}, {"--schedule", "tomorrow"}, {"--metadata", "examples/cartoon.json"}, {"--expect-sha256", "wrong"}, {"--share-to-feed"}, {"--tags", "office"}} {
+	for _, flags := range [][]string{{"--visibility", "public"}, {"--title", "x"}, {"--description", "text"}, {"--schedule", "tomorrow"}, {"--metadata", "examples/cartoon.json"}, {"--expect-sha256", "wrong"}, {"--share-to-feed"}, {"--thumb-offset", "100"}, {"--tags", "office"}} {
 		runJSON(t, 1, append(args, flags...)...)
 	}
 	runJSON(t, 1, "upload", reelSample, "-p", "tiktok", "--dry-run")

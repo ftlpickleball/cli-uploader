@@ -233,6 +233,7 @@ func (a *app) uploadCommand() *cobra.Command {
 	description := f.String("description", "", "Video description or Instagram caption")
 	visibility := f.String("visibility", "", "YouTube: private, unlisted, public. Facebook Pages: draft, public. Instagram: public only. TikTok: draft only")
 	feed := f.Bool("share-to-feed", false, "Also share the Instagram Reel to the feed")
+	thumb := f.Int64("thumb-offset", 0, "Instagram Reel cover frame in milliseconds from the start (default: first frame)")
 	category := f.String("category", "", "Numeric category ID (default 22)")
 	schedule := f.String("schedule", "", "Future publication time, including timezone")
 	caption := f.String("captions", "", "Path to .srt or .vtt captions")
@@ -256,7 +257,7 @@ func (a *app) uploadCommand() *cobra.Command {
 			}
 		}
 		if *platform == "tiktok" {
-			for _, name := range []string{"metadata", "title", "description", "schedule", "share-to-feed"} {
+			for _, name := range []string{"metadata", "title", "description", "schedule", "share-to-feed", "thumb-offset"} {
 				if f.Changed(name) {
 					return fail("USAGE", "TikTok accepts video drafts only. Omit --"+name+" and finish editing in TikTok.")
 				}
@@ -312,6 +313,12 @@ func (a *app) uploadCommand() *cobra.Command {
 			}
 			m.ShareToFeed = feed
 		}
+		if f.Changed("thumb-offset") {
+			if *platform != "instagram" {
+				return fail("USAGE", "--thumb-offset is for Instagram only")
+			}
+			m.ThumbOffset = thumb
+		}
 		switch *platform {
 		case "youtube":
 			e = m.validate()
@@ -332,8 +339,18 @@ func (a *app) uploadCommand() *cobra.Command {
 			if e = validateReel(v); e != nil {
 				return e
 			}
+			if e = m.validateThumbOffset(v); e != nil {
+				return e
+			}
 			if *dry {
-				a.data = object{"platform": p.Platform, "account": p.Account, "video": v, "dryRun": true, "metadata": object{"caption": m.reelCaption(), "visibility": "public", "shareToFeed": *m.ShareToFeed}}
+				meta := object{"caption": m.reelCaption(), "visibility": "public", "shareToFeed": *m.ShareToFeed}
+				data := object{"platform": p.Platform, "account": p.Account, "video": v, "dryRun": true, "metadata": meta}
+				if m.ThumbOffset != nil {
+					meta["thumbOffsetMs"] = *m.ThumbOffset
+				} else {
+					data["warnings"] = []string{"No --thumb-offset: Instagram will use the first frame as the cover"}
+				}
+				a.data = data
 				return nil
 			}
 		}

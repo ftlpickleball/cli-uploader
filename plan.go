@@ -44,7 +44,9 @@ type metadata struct {
 	Captions    string   `json:"captions,omitempty"`
 	Language    string   `json:"language,omitempty"`
 	ShareToFeed *bool    `json:"shareToFeed,omitempty"`
-	Notify      bool     `json:"notifySubscribers"`
+	// Reel cover frame in ms from start; nil lets Instagram use the first frame.
+	ThumbOffset *int64 `json:"thumbOffset,omitempty"`
+	Notify      bool   `json:"notifySubscribers"`
 }
 type video struct {
 	media.Info
@@ -84,9 +86,9 @@ func readMeta(file, platform string) (metadata, error) {
 		allowed := k == "title" || k == "description"
 		switch platform {
 		case "youtube":
-			allowed = !strings.EqualFold(k, "shareToFeed")
+			allowed = !strings.EqualFold(k, "shareToFeed") && !strings.EqualFold(k, "thumbOffset")
 		case "instagram":
-			allowed = allowed || k == "visibility" || k == "shareToFeed"
+			allowed = allowed || k == "visibility" || k == "shareToFeed" || k == "thumbOffset"
 		case "facebook":
 			allowed = allowed || k == "visibility" || k == "schedule"
 		}

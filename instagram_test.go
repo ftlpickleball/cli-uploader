@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,6 +50,173 @@ func TestReelPreview(t *testing.T) {
 	runJSON(t, 1, "upload", reelSample, "-p", "facebook", "-t", "title", "--share-to-feed", "--dry-run")
 	if _, e := os.Stat(state); !os.IsNotExist(e) {
 		t.Fatal("preview or invalid command wrote account state")
+	}
+}
+
+// reelDurationMs is the exclusive upper bound for --thumb-offset on reelSample.
+func reelDurationMs(t *testing.T) int64 {
+	t.Helper()
+	v, e := inspect(reelSample, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return int64(v.Seconds * 1000)
+}
+
+func TestReelThumbOffsetPreview(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "absent")
+	t.Setenv("CLI_UPLOADER_HOME", state)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	sent := 0
+	http.DefaultTransport = route(func(r *http.Request) (*http.Response, error) {
+		sent++
+		return nil, io.ErrUnexpectedEOF
+	})
+	files := 0
+	meta := func(body string) string {
+		files++
+		path := filepath.Join(dir, fmt.Sprintf("meta%d.json", files))
+		if e := os.WriteFile(path, []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+		return path
+	}
+	type preview struct {
+		Data struct {
+			Metadata struct {
+				ThumbOffsetMs *int64
+			}
+			Warnings []string
+		}
+	}
+	read := func(raw string) preview {
+		var p preview
+		if e := json.Unmarshal([]byte(raw), &p); e != nil {
+			t.Fatal(raw)
+		}
+		return p
+	}
+	args := []string{"upload", reelSample, "-p", "instagram", "--description", "Cover", "--dry-run"}
+	for _, extra := range [][]string{{"--thumb-offset", "1500"}, {"--metadata", meta(`{"thumbOffset":1500}`)}} {
+		p := read(runJSON(t, 0, append(args, extra...)...))
+		if p.Data.Metadata.ThumbOffsetMs == nil || *p.Data.Metadata.ThumbOffsetMs != 1500 || len(p.Data.Warnings) != 0 {
+			t.Fatal(extra, p)
+		}
+	}
+	if p := read(runJSON(t, 0, append(args, "--thumb-offset", "0")...)); p.Data.Metadata.ThumbOffsetMs == nil || *p.Data.Metadata.ThumbOffsetMs != 0 || len(p.Data.Warnings) != 0 {
+		t.Fatal("explicit 0", p)
+	}
+	if p := read(runJSON(t, 0, args...)); p.Data.Metadata.ThumbOffsetMs != nil || len(p.Data.Warnings) != 1 || !strings.Contains(p.Data.Warnings[0], "first frame") {
+		t.Fatal("unset", p)
+	}
+	limit := reelDurationMs(t)
+	for _, off := range []int64{-1, limit, limit + 1} {
+		n := strconv.FormatInt(off, 10)
+		for _, extra := range [][]string{{"--thumb-offset", n}, {"--metadata", meta(`{"thumbOffset":` + n + `}`)}} {
+			// Without --dry-run: refusal must precede any network or state access.
+			full := []string{"upload", reelSample, "-p", "instagram", "-a", "reels", "--visibility", "public", "--description", "Cover"}
+			if raw := runJSON(t, 1, append(full, extra...)...); !strings.Contains(raw, "VALIDATION") {
+				t.Fatal(off, raw)
+			}
+			runJSON(t, 1, append(args, extra...)...)
+		}
+	}
+	if raw := runJSON(t, 0, append(args, "--thumb-offset", strconv.FormatInt(limit-1, 10))...); !strings.Contains(raw, `"thumbOffsetMs":`+strconv.FormatInt(limit-1, 10)) {
+		t.Fatal(raw)
+	}
+	for _, p := range []string{"youtube", "facebook", "tiktok"} {
+		if raw := runJSON(t, 1, "upload", reelSample, "-p", p, "--thumb-offset", "100", "--dry-run"); !strings.Contains(raw, "--thumb-offset") || strings.Contains(raw, "unknown flag") {
+			t.Fatal(p, raw)
+		}
+	}
+	for _, p := range []string{"youtube", "facebook"} {
+		if raw := runJSON(t, 1, "upload", reelSample, "-p", p, "--metadata", meta(`{"title":"T","thumbOffset":100}`), "--dry-run"); !strings.Contains(raw, "thumbOffset") {
+			t.Fatal(p, raw)
+		}
+	}
+	if sent != 0 {
+		t.Fatal("preview or refusal sent", sent, "requests")
+	}
+	if _, e := os.Stat(state); !os.IsNotExist(e) {
+		t.Fatal("preview or refusal wrote account state")
+	}
+}
+
+// reelCreateForm runs a mocked Reel upload and returns the container-create form.
+func reelCreateForm(t *testing.T, extra ...string) url.Values {
+	t.Helper()
+	keyring.MockInit()
+	s := testDB(t)
+	token := filepath.Join(s.dir, "token")
+	if e := os.WriteFile(token, []byte("secret-token\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	var form url.Values
+	http.DefaultTransport = route(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "rupload.facebook.com" {
+			io.Copy(io.Discard, r.Body)
+			r.Body.Close()
+			return graphReply(`{"success":true}`)
+		}
+		switch r.URL.Path {
+		case "/v27.0/me":
+			return graphReply(`{"id":"123","name":"Town","category":"Community"}`)
+		case "/v27.0/123":
+			return graphReply(`{"id":"123","instagram_business_account":{"id":"456","username":"studio"}}`)
+		case "/v27.0/456/media":
+			if e := r.ParseForm(); e != nil {
+				t.Fatal(e)
+			}
+			form = r.PostForm
+			return graphReply(`{"id":"789","uri":"https://rupload.facebook.com/ig-api-upload/v27.0/789"}`)
+		case "/v27.0/789":
+			return graphReply(`{"id":"789","status_code":"FINISHED"}`)
+		case "/v27.0/456/media_publish":
+			return graphReply(`{"id":"999"}`)
+		case "/v27.0/999":
+			return graphReply(`{"id":"999","owner":{"id":"456"},"permalink":"https://www.instagram.com/reel/abc/"}`)
+		}
+		t.Fatal(r.URL.Path)
+		return nil, nil
+	})
+	runJSON(t, 0, "auth", "instagram", "-a", "reels", "--page-id", "123", "--token-file", token)
+	args := []string{"upload", reelSample, "-a", "reels", "-p", "instagram", "--visibility", "public", "--description", "Cover"}
+	runJSON(t, 0, append(args, extra...)...)
+	if form == nil {
+		t.Fatal("no create request")
+	}
+	return form
+}
+
+func TestReelThumbOffsetSent(t *testing.T) {
+	meta := filepath.Join(t.TempDir(), "meta.json")
+	if e := os.WriteFile(meta, []byte(`{"thumbOffset":1500}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range []struct {
+		name  string
+		extra []string
+		want  []string
+	}{
+		{"flag", []string{"--thumb-offset", "1500"}, []string{"1500"}},
+		{"metadata", []string{"--metadata", meta}, []string{"1500"}},
+		{"zero", []string{"--thumb-offset", "0"}, []string{"0"}},
+		{"unset", nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			form := reelCreateForm(t, c.extra...)
+			got, sent := form["thumb_offset"]
+			if c.want == nil && sent {
+				t.Fatalf("thumb_offset sent unset: %q", got)
+			}
+			if c.want != nil && (len(got) != 1 || got[0] != c.want[0]) {
+				t.Fatalf("thumb_offset = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
