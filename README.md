@@ -124,10 +124,10 @@ cli-uploader doctor --account my-reels --online --json
 
 Alternatively, use `cli-uploader auth instagram --account my-reels --facebook-account my-page` to copy a saved Page token that has Instagram permissions. Each alias keeps an independent credential in the OS credential store. Check the Instagram username and ID in the doctor result. Delete the temporary token file after verification. When a token expires, reconnect the Instagram alias.
 
-Use an MP4 or MOV file with H.264 or HEVC video, 3–900 seconds long, at most 1 GB and up to 1920 pixels wide. Preview offline first. The description is the caption, including hashtags. An optional title appears above it. Add `--share-to-feed` to include the Reel in the feed. JSON fields are `title`, `description`, `visibility` and `shareToFeed`.
+Use an MP4 or MOV file with H.264 or HEVC video, 3–900 seconds long, at most 1 GB and up to 1920 pixels wide. Preview offline first. The description is the caption, including hashtags. An optional title appears above it. Add `--share-to-feed` to include the Reel in the feed. Choose the cover frame with `--thumb-offset MS`, milliseconds from the start; it must fall inside the video. Without it Instagram uses the first frame, and the preview warns in `data.warnings`. Custom cover images are unsupported. JSON fields are `title`, `description`, `visibility`, `shareToFeed` and `thumbOffset`.
 
 ```sh
-cli-uploader upload clip.mp4 -p instagram -a my-reels --description "Behind the scenes #studio" --visibility public --dry-run --json
+cli-uploader upload clip.mp4 -p instagram -a my-reels --description "Behind the scenes #studio" --visibility public --thumb-offset 2500 --dry-run --json
 ```
 
 **Publishing is immediate and public.** After review replace `--dry-run` with `--expect-sha256 HASH` from `data.video.sha256`. Keep `--visibility public` and the same settings. Use `cli-uploader status MEDIA_ID -a my-reels --json` with the returned `videoId` to retrieve the permalink.

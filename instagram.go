@@ -37,6 +37,9 @@ func (m *metadata) validateInstagram(dry bool) error {
 	if m.ShareToFeed == nil {
 		m.ShareToFeed = new(bool)
 	}
+	if m.ThumbOffset != nil && *m.ThumbOffset < 0 {
+		return fail("VALIDATION", "Use a --thumb-offset of 0 or more milliseconds")
+	}
 	m.Title = strings.TrimSpace(m.Title)
 	text := m.reelCaption()
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) || utf8.RuneCountInString(text) > 2200 {
@@ -48,6 +51,16 @@ func (m *metadata) validateInstagram(dry bool) error {
 func validateReel(v video) error {
 	if (v.MIME != "video/mp4" && v.MIME != "video/quicktime") || (v.Codec != "h264" && v.Codec != "hevc") || v.Width > 1920 || v.Seconds < 3 || v.Seconds > 900 || v.Bytes > 1_000_000_000 {
 		return fail("VIDEO", "Reels require MP4 or MOV with H.264 or HEVC, 3–900 seconds, up to 1920 pixels wide and 1 GB")
+	}
+	return nil
+}
+
+func (m metadata) validateThumbOffset(v video) error {
+	if m.ThumbOffset == nil {
+		return nil
+	}
+	if limit := int64(v.Seconds * 1000); *m.ThumbOffset < 0 || *m.ThumbOffset >= limit {
+		return fail("VALIDATION", "Use a --thumb-offset from 0 to "+strconv.FormatInt(limit-1, 10)+" ms, inside the video")
 	}
 	return nil
 }
@@ -181,6 +194,9 @@ func (ig instagram) transfer(p plan) (string, error) {
 	}
 	defer f.Close()
 	form := url.Values{"media_type": {"REELS"}, "upload_type": {"resumable"}, "caption": {p.Meta.reelCaption()}, "share_to_feed": {strconv.FormatBool(*p.Meta.ShareToFeed)}}
+	if p.Meta.ThumbOffset != nil {
+		form.Set("thumb_offset", strconv.FormatInt(*p.Meta.ThumbOffset, 10))
+	}
 	var container struct{ ID, URI string }
 	if e = ig.graph(ig.id+"/media", form, &container); e != nil {
 		return "", e
